@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Document Processing Pipeline Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+  <div class="container">
+    <!-- Header -->
+    <header>
+      <div>
+        <h1>Document Processing Pipeline</h1>
+        <p class="header-desc">Serverless Event-Driven OCR & Metadata Analytics</p>
+      </div>
+      <div>
+        <button class="btn btn-secondary" onclick="window.location.reload();">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
+          Refresh Data
+        </button>
+      </div>
+    </header>
+
+    <!-- Error Banner -->
+    {% if error_message %}
+    <div class="error-banner">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <div>
+        <strong>BigQuery Connection Error:</strong> {{ error_message }}
+        <p style="font-size: 0.85rem; margin-top: 0.25rem; opacity: 0.8;">Make sure your GCP credentials are configured and that the dataset/table exists.</p>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Metrics Grid -->
+    <div class="stats-grid">
+      <div class="stat-card">
+        <span class="stat-label">Processed Files</span>
+        <span class="stat-value" id="stat-files">{{ stats.total_files }}</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Total Word Count</span>
+        <span class="stat-value" id="stat-words">{{ stats.total_words }}</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Avg Words / Doc</span>
+        <span class="stat-value" id="stat-avg-words">{{ stats.avg_words }}</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-label">Unique Tags</span>
+        <span class="stat-value" id="stat-tags">{{ stats.total_tags }}</span>
+      </div>
+    </div>
+
+    <!-- Main Table Card -->
+    <div class="dashboard-panel">
+      <!-- Controls -->
+      <div class="controls-bar">
+        <div class="filter-group">
+          <span class="filter-label">Filter by Tag:</span>
+          <select id="tag-filter" class="form-control" onchange="filterTable()">
+            <option value="all">All Tags (Clear Filter)</option>
+            {% for tag in unique_tags %}
+            <option value="{{ tag }}">{{ tag }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        
+        <div class="filter-group">
+          <span class="filter-label">Search Filename:</span>
+          <input type="text" id="search-filter" class="form-control" placeholder="Search files..." onkeyup="filterTable()">
+        </div>
+      </div>
+
+      <!-- Data Table -->
+      <div class="table-responsive">
+        <table id="metadata-table">
+          <thead>
+            <tr>
+              <th>Filename & Source</th>
+              <th>Processed Date</th>
+              <th>Word Count</th>
+              <th>Extracted Tags</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for doc in documents %}
+            <tr class="data-row" data-tags="{{ doc.tags_raw }}" data-filename="{{ doc.filename.lower() }}">
+              <td>
+                <div class="doc-name">{{ doc.filename }}</div>
+                <a href="{{ doc.gcs_uri }}" target="_blank" class="gcs-link">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  {{ doc.gcs_uri }}
+                </a>
+              </td>
+              <td style="color: var(--text-muted);">{{ doc.processed_at }}</td>
+              <td>
+                <span class="word-count-badge">{{ doc.word_count }} words</span>
+              </td>
+              <td>
+                <div class="tag-container">
+                  {% for tag in doc.tags %}
+                  <span class="tag-badge" onclick="setTagFilter('{{ tag }}')">{{ tag }}</span>
+                  {% endfor %}
+                </div>
+              </td>
+            </tr>
+            {% else %}
+            <tr>
+              <td colspan="4">
+                <div class="empty-state">
+                  <div class="empty-state-icon">📁</div>
+                  <h3>No Documents Processed</h3>
+                  <p style="margin-top: 0.5rem; color: var(--text-muted);">Upload files to your Cloud Storage bucket to begin.</p>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+            <!-- Dynamic JS Empty State (Hidden by default) -->
+            <tr id="js-empty-row" style="display: none;">
+              <td colspan="4">
+                <div class="empty-state">
+                  <div class="empty-state-icon">🔍</div>
+                  <h3>No Matching Documents Found</h3>
+                  <p style="margin-top: 0.5rem; color: var(--text-muted);">Try adjusting your search criteria or tag filters.</p>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function setTagFilter(tag) {
+      const select = document.getElementById('tag-filter');
+      select.value = tag;
+      filterTable();
+    }
+
+    function filterTable() {
+      const selectedTag = document.getElementById('tag-filter').value.toLowerCase().trim();
+      const searchQuery = document.getElementById('search-filter').value.toLowerCase().trim();
+      const rows = document.querySelectorAll('tr.data-row');
+      const emptyRow = document.getElementById('js-empty-row');
+      
+      let visibleCount = 0;
+      let totalWords = 0;
+      let uniqueVisibleTags = new Set();
+
+      rows.forEach(row => {
+        const rawTags = row.getAttribute('data-tags').toLowerCase();
+        const filename = row.getAttribute('data-filename');
+        
+        // Split and clean tags into list
+        const tagsList = rawTags.split(',').map(t => t.trim());
+        
+        // Check tag match
+        const matchesTag = (selectedTag === 'all' || tagsList.includes(selectedTag));
+        
+        // Check search match
+        const matchesSearch = (searchQuery === '' || filename.includes(searchQuery));
+
+        if (matchesTag && matchesSearch) {
+          row.classList.remove('hidden-row');
+          visibleCount++;
+          
+          // Accumulate word counts and tags for active metrics
+          const wordBadge = row.querySelector('.word-count-badge');
+          if (wordBadge) {
+            const count = parseInt(wordBadge.textContent.replace(' words', '').trim()) || 0;
+            totalWords += count;
+          }
+          
+          tagsList.forEach(t => {
+            if (t) uniqueVisibleTags.add(t);
+          });
+        } else {
+          row.classList.add('hidden-row');
+        }
+      });
+
+      // Update metrics dynamically based on filtered rows
+      document.getElementById('stat-files').textContent = visibleCount;
+      document.getElementById('stat-words').textContent = totalWords;
+      document.getElementById('stat-avg-words').textContent = visibleCount > 0 ? Math.round(totalWords / visibleCount) : 0;
+      document.getElementById('stat-tags').textContent = uniqueVisibleTags.size;
+
+      // Handle empty filtered states
+      if (visibleCount === 0 && rows.length > 0) {
+        emptyRow.style.display = 'table-row';
+      } else {
+        emptyRow.style.display = 'none';
+      }
+    }
+  </script>
+</body>
+</html>
